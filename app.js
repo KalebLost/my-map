@@ -82,11 +82,12 @@ const GR = {
 const svg = g => `<svg viewBox="0 0 24 24" aria-hidden="true">${GR[g][1]}</svg>`;
 const P = DATA.places; P.forEach((p, i) => p.i = i);
 const hasFit = P.some(p => p.f);
-let S = {pick: false, sure: false, mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
-try { const o = JSON.parse(localStorage.getItem("my-map") || "{}"); S = {...S, g: o.g || [], sort: o.sort || S.sort, h: o.h || 44}; } catch {}
+let S = {tab: "map", pd: "", pv: {}, done: [], pick: false, sure: false, mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
+try { const o = JSON.parse(localStorage.getItem("my-map") || "{}"); S = {...S, g: o.g || [], sort: o.sort || S.sort, h: o.h || 44, tab: o.tab || "map", pd: o.pd || "", pv: o.pv || {}, done: o.done || []}; } catch {}
 S.g = S.g.filter(g => GR[g]);
-const save = () => { try { localStorage.setItem("my-map", JSON.stringify({g: S.g, sort: S.sort, h: S.h})); } catch {} };
-let me = null, sel = -1, q = "";
+const save = () => { try { localStorage.setItem("my-map", JSON.stringify({g: S.g, sort: S.sort, h: S.h, tab: S.tab, pd: S.pd, pv: S.pv, done: S.done})); } catch {} };
+let me = null, sel = -1, q = "", R = null; /* R: the plan route shown on the map */
+const stopNo = p => R ? R.stops.findIndex(s => s.p === p.i) + 1 : 0;
 
 $("sort").innerHTML = `<option value="near">Nearest</option>${hasFit ? '<option value="fit">Best for me</option>' : ""}<option value="close">Closing soonest</option><option value="rate">Top rated</option><option value="name">A to Z</option>`;
 if (![...$("sort").options].some(o => o.value === S.sort)) S.sort = "near";
@@ -116,7 +117,7 @@ const map = L.map("map", {zoomControl: false, attributionControl: true}).setView
 map.attributionControl.setPrefix(false);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}).addTo(map);
 const z16 = () => $("map").classList.toggle("z16", map.getZoom() >= 16); map.on("zoomend", z16); z16();
-const icon = (p, c, on) => L.divIcon({className: `pin ${c}${on ? " sel" : ""}`, html: svg(p.g), iconSize: on ? [36, 36] : [28, 28]});
+const icon = (p, c, on) => L.divIcon({className: `pin ${c}${on ? " sel" : ""}`, html: stopNo(p) ? `<b>${stopNo(p)}</b>` : svg(p.g), iconSize: on ? [36, 36] : [28, 28]});
 for (const p of P) {
   const n = document.createElement("span"); n.textContent = p.n;
   p._m = L.marker([p.y, p.x], {icon: icon(p, "shut"), title: p.n, alt: p.n, keyboard: false}).bindTooltip(n, {permanent: true, direction: "right", offset: [12, 0], className: "lbl"});
@@ -128,6 +129,7 @@ const isMobile = () => innerWidth < 900;
 /* ---------- list ---------- */
 const fuzzy = t => { const d = plus(base, Math.floor(t / DAY)); return HOLI.has(d) || (d > DATA.covered && d <= "2027-01-06"); };
 function shown() {
+  if (R) return R.stops.map(s => P[s.p]);
   const t = when(), w = q.trim().toLocaleLowerCase("de");
   return P.filter(p => {
     if (S.pick && !(p.f >= 2)) return false;
@@ -164,19 +166,20 @@ function draw() {
   const n = now(); if (n.d !== base) { base = n.d; days(); }
   const t = when(), L1 = shown();
   const key = {near: p => me ? dist(me, p) : p.n, close: p => { const s = p.z ? {} : stateAt(p, t); return s.open ? s.until : 1e6 + (s.next ? s.next[0] : 1e6); }, rate: p => -p.r * 1e6 - p.c, name: p => p.n, fit: p => -(p.f || 0) * 1e8 + (me ? dist(me, p) : 0)}[S.sort];
-  L1.sort((a, b) => { const x = key(a), y = key(b); return typeof x === "string" ? x.localeCompare(y, "de") : x - y; });
+  if (!R) L1.sort((a, b) => { const x = key(a), y = key(b); return typeof x === "string" ? x.localeCompare(y, "de") : x - y; });
   const on = new Set(L1.map(p => p.i));
   for (const p of P) {
-    const [c] = words(p, t), k = c + (p.i === sel);
+    const [c] = words(p, t), k = c + (p.i === sel) + stopNo(p);
     if (on.has(p.i) || p.i === sel) { if (p._k !== k) { p._m.setIcon(icon(p, c, p.i === sel)); p._m.setZIndexOffset(p.i === sel ? 2000 : c === "shut" ? 0 : 500); p._k = k; } if (!map.hasLayer(p._m)) p._m.addTo(map); }
     else if (map.hasLayer(p._m)) p._m.remove();
   }
   const at = S.mode === "at" ? `open ${dlabel(plus(base, Math.floor(t / DAY)))} at ${hm(t)}` : S.mode === "now" ? `open now, ${hm(t)}` : L1.length === 1 ? "place" : "places";
-  $("count").textContent = `${L1.length} ${at}${me && S.sort === "near" ? ", nearest first" : ""}`;
+  $("count").textContent = R ? "Dashed lines show the order, not the way. Tap Directions for that." : `${L1.length} ${at}${me && S.sort === "near" ? ", nearest first" : ""}`;
   const top = $("list").scrollTop;
   $("rows").innerHTML = L1.map(p => {
-    const [c, w, u] = words(p, t);
-    return `<li id="p${p.i}" class="${c}"><button class="hd" type="button" data-i="${p.i}" aria-expanded="${p.i === sel}"><span class="ic">${svg(p.g)}</span><b>${esc(p.n)}</b><span class="km">${me ? km(dist(me, p)) : ""}</span><span class="st">${esc(p.k)}${FIT[p.f] ? ` · <span class="fit">${FIT[p.f]}</span>` : ""}<br><em>${esc(w)}</em>${u === "?" ? ' <span class="ub">· holiday hours not confirmed</span>' : ""}${S.mode === "all" && xline(p) ? `<br><span class="xl">${esc(xline(p))}</span>` : ""}</span></button>${p.i === sel ? detail(p) : ""}</li>`;
+    const [c, w0, u0] = words(p, t), n = stopNo(p), s = n && R.stops[n - 1], u = n ? "" : u0;
+    const w = n ? `${n}. Planned ${s.a}–${s.b}` : w0;
+    return `<li id="p${p.i}" class="${c}"><button class="hd" type="button" data-i="${p.i}" aria-expanded="${p.i === sel}"><span class="ic">${svg(p.g)}</span><b>${esc(p.n)}</b><span class="km">${me ? km(dist(me, p)) : ""}</span><span class="st">${esc(p.k)}${FIT[p.f] ? ` · <span class="fit">${FIT[p.f]}</span>` : ""}<br><em>${esc(w)}</em>${u === "?" ? ' <span class="ub">· holiday hours not confirmed</span>' : ""}${(n || S.mode === "all") && xline(p) ? `<br><span class="xl">${esc(xline(p))}</span>` : ""}</span></button>${p.i === sel ? detail(p) : ""}</li>`;
   }).join("") || `<li class="none">Nothing matches. Try another time or fewer filters.</li>`;
   $("list").scrollTop = top; lastDraw = me && {...me};
 }
@@ -186,7 +189,7 @@ function pick(i, fromMap) {
   const p = P[i]; setFollow(false); draw();
   if (!fromMap) { if (S.h < 30 && isMobile()) size(44); map.setView([p.y, p.x], Math.max(map.getZoom(), 15), {animate: true}); }
   else if (S.h > 60 && isMobile()) size(44);
-  const el = $("p" + i); if (el) $("list").scrollTop += el.getBoundingClientRect().top - $("list").getBoundingClientRect().top;
+  const el = $("p" + i); if (el && !$("list").hidden) $("list").scrollTop += el.getBoundingClientRect().top - $("list").getBoundingClientRect().top;
 }
 
 /* ---------- controls ---------- */
@@ -231,7 +234,7 @@ function got(o) {
     meDot = L.marker(me, {icon: L.divIcon({className: "me", html: "<i></i>", iconSize: [22, 22]}), interactive: false, zIndexOffset: 3000, title: "You are here"}).addTo(map);
   } else { meDot.setLatLng(me); meRing.setLatLng(me).setRadius(c.accuracy); }
   const far = dist(me, {y: 52.512, x: 13.39});
-  if (first) { first = false; if (far < 60000) { setFollow(true); map.setView(me, 14); } }
+  if (first) { first = false; if (far < 60000 && !R) { setFollow(true); map.setView(me, 14); } }
   else if (follow) map.panTo(me);
   tell(far > 60000 ? `You're ${km(far)} from central Berlin. The dot is on the map where you are.` : c.accuracy > 500 ? `Rough position, within ${km(c.accuracy)}. Turn on Precise Location for a sharper dot.` : "");
   if (!lastDraw || dist(lastDraw, {y: me.lat, x: me.lng}) > 25) draw();
@@ -253,5 +256,59 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { if
 setInterval(() => { if (!document.hidden && S.mode === "now") draw(); }, 30000);
 
 $("foot").innerHTML = `<p>Holiday hours were checked on ${dlabel(DATA.checked)} 2026 against each place's own site, Google's dated entries, booking pages and this year's press. The box for each holiday says which one it rests on. "Not confirmed" means none of them covers that day, so call first.</p><p>Usual weekly hours, ratings and positions come from Google Maps. Dated hours run to ${dlabel(DATA.covered)}. Distances are straight lines.</p><p>No longer there: ${DATA.gone.map(esc).join(", ")}.</p><p>The "For you" notes are Claude's judgement.</p><p>Your location stays on this phone.</p>`;
-days(); size(S.h); ui(); start();
+
+/* ---------- plan ---------- */
+const PL = DATA.plan, LV = {3: ["hi", "High risk"], 2: ["mid", "Medium risk"], 1: ["lo", "Low risk"]};
+let line = null;
+const gdir = (from, p, mode) => `https://www.google.com/maps/dir/?api=1&origin=${from.y},${from.x}&destination=${p.p ? encodeURIComponent(p.n + ", " + p.a) + "&destination_place_id=" + encodeURIComponent(p.p) : p.y + "," + p.x}&travelmode=${mode}`;
+const cur = () => { const d = PL.days.find(x => x.d === S.pd) || PL.days[0], v = d.v[S.pv[d.d]] ? S.pv[d.d] : "A"; return {d, v, x: d.v[v]}; };
+const risk = ([l, t]) => `<p class="risk ${LV[l][0]}"><b>${LV[l][1]}.</b> ${esc(t)}</p>`;
+const leg = (l, from, to) => `<li class="leg"><span>${esc(l.t)}</span><a href="${esc(gdir(from, to, l.w ? "walking" : "transit"))}" target="_blank" rel="noopener">Directions</a></li>`;
+function plan() {
+  const {d, v, x} = cur();
+  $("pdays").innerHTML = PL.days.map(k => `<button type="button" data-pd="${k.d}" aria-pressed="${k === d}">${dlabel(k.d)}</button>`).join("");
+  $("pvars").innerHTML = Object.entries(d.v).map(([k, o]) => `<button type="button" data-pv="${k}" aria-pressed="${k === v}"><b>${k}</b><span>${esc(o.t)}</span><small>${esc(o.k)}</small></button>`).join("");
+  let from = PL.home, n = 0;
+  const steps = x.stops.map(s => {
+    const p = P[s.p], o = hoursOn(p, d.d), l = s.leg ? leg(s.leg, s.home ? PL.home : from, p) : ""; from = p; n++;
+    return `${l}<li class="stop"><i>${n}</i><div><p class="tm">${esc(s.a)}–${esc(s.b)}${s.opt ? " <span>optional</span>" : ""}</p>
+      <button class="pl" type="button" data-stop="${n - 1}">${esc(p.n)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.500-6-11a6 6 0 0 1 12 0c0 5.500-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg></button>
+      <p class="hrs">Open ${esc(pretty(o.h))}${p.q && FROM[p.q[d.d]] ? `, ${FROM[p.q[d.d]]}` : ""}</p><p>${esc(s.t)}</p>${s.r ? risk(s.r) : ""}</div></li>`;
+  }).join("");
+  $("pbody").innerHTML = `<p class="lead">${esc(x.s)}</p><p class="wx">${esc(d.w)}</p>
+    <button class="big" type="button" data-route="1">Show this route on the map</button>
+    <h2>Risks</h2>${x.risks.map(risk).join("")}
+    <h2>Before you go</h2><ul class="todo">${x.todo.map((t, i) => { const id = d.d.slice(8) + v + i; return `<li><label><input type="checkbox" data-done="${id}"${S.done.includes(id) ? " checked" : ""}><span>${esc(t.t)}</span></label>${t.u ? `<a href="${esc(t.u)}" target="_blank" rel="noopener">${esc(t.l || "Book")}</a>` : ""}${t.tel ? `<a href="tel:${esc(t.tel.replace(/ /g, ""))}">Call</a>` : ""}</li>`; }).join("")}</ul>
+    <h2>Route</h2><ol class="steps">${steps}${leg(x.back, from, PL.home)}</ol>
+    <h2>If it goes wrong</h2><ul class="alt">${x.alt.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
+    <p class="note">${esc(PL.note)}</p>`;
+}
+function tab(t) { S.tab = t; $("app").dataset.tab = t; document.querySelectorAll("[data-tab-to]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tabTo === t)); if (t === "plan") plan(); save(); map.invalidateSize({pan: false}); }
+function route(on, i) {
+  if (line) { line.remove(); line = null; }
+  R = null; sel = -1;
+  if (on) {
+    const {d, v, x} = cur(); R = {stops: x.stops}; setFollow(false);
+    const pts = [PL.home, ...x.stops.map(s => P[s.p]), PL.home].map(p => [p.y, p.x]);
+    line = L.layerGroup([L.polyline(pts, {color: "#1a66ff", weight: 3, opacity: .75, dashArray: "2 8", interactive: false}), L.marker(pts[0], {icon: L.divIcon({className: "pin home", html: "<b>S</b>", iconSize: [28, 28]}), title: PL.home.n, alt: PL.home.n, keyboard: false})]).addTo(map);
+    $("routeT").textContent = `${dlabel(d.d)}, plan ${v}: ${x.t}`;
+    tab("map"); if (S.h < 30 && isMobile()) size(44);
+    if (i == null) { draw(); map.fitBounds(pts, {padding: [34, 34], maxZoom: 15}); } else pick(x.stops[i].p);
+  } else draw();
+  $("route").hidden = !R; $("filters").hidden = !!R; $("list").scrollTop = i == null ? 0 : $("list").scrollTop;
+}
+$("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab-to]"); if (b) tab(b.dataset.tabTo); });
+$("routeP").addEventListener("click", () => tab("plan"));
+$("routeX").addEventListener("click", () => route(false));
+$("plan").addEventListener("click", e => {
+  const b = e.target.closest("[data-pd],[data-pv],[data-route],[data-stop]"); if (!b) return; const k = b.dataset;
+  if (k.pd) { S.pd = k.pd; save(); plan(); $("plan").scrollTop = 0; }
+  else if (k.pv) { S.pv = {...S.pv, [cur().d.d]: k.pv}; save(); plan(); }
+  else route(true, k.stop == null ? null : +k.stop);
+});
+$("plan").addEventListener("change", e => { const id = e.target.dataset.done; if (!id) return; S.done = e.target.checked ? [...S.done, id] : S.done.filter(x => x !== id); save(); });
+if (PL) { if (!PL.days.some(d => d.d === S.pd) || S.pd < base) S.pd = (PL.days.find(d => d.d >= base) || PL.days[PL.days.length - 1]).d; }
+else $("tabs").hidden = true;
+
+days(); size(S.h); ui(); tab(PL ? S.tab : "map"); start();
 })();

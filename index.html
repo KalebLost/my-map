@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="app.css?v=033dbf94">
+<link rel="stylesheet" href="app.css?v=8f201df7">
 </head>
 <body>
 <div id="gate" role="status"><div><h1 id="gateT">Loading the map</h1><p id="gateP"></p></div></div>
@@ -31,6 +31,10 @@
   </div>
   <section id="sheet" aria-label="Places">
     <button id="grip" type="button" aria-label="Drag or tap to resize the map"><i></i></button>
+    <div id="route" hidden>
+      <p id="routeT"></p>
+      <div><button id="routeP" type="button">Back to the plan</button><button id="routeX" type="button">All places</button></div>
+    </div>
     <div id="filters">
       <div class="seg" role="group" aria-label="Opening time">
         <button type="button" data-mode="now">Open now</button>
@@ -56,8 +60,18 @@
       <footer id="foot"></footer>
     </div>
   </section>
+  <section id="plan" aria-label="Plan">
+    <h1>Christmas plan</h1>
+    <div class="seg" id="pdays" role="group" aria-label="Day"></div>
+    <div id="pvars" role="group" aria-label="Variant"></div>
+    <div id="pbody"></div>
+  </section>
+  <nav id="tabs" aria-label="View">
+    <button type="button" data-tab-to="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.500-6-11a6 6 0 0 1 12 0c0 5.500-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg>Map</button>
+    <button type="button" data-tab-to="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v14H5zM5 10h14M9 3v4M15 3v4M9 15l2 2 4-4"/></svg>Plan</button>
+  </nav>
 </div>
 <script src="vendor/leaflet.js"></script>
-<script src="app.js?v=033dbf94"></script>
+<script src="app.js?v=8f201df7"></script>
 </body>
 </html>

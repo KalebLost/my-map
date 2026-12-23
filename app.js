@@ -76,7 +76,7 @@ const GR = {
 const svg = g => `<svg viewBox="0 0 24 24" aria-hidden="true">${GR[g][1]}</svg>`;
 const P = DATA.places; P.forEach((p, i) => p.i = i);
 const hasFit = P.some(p => p.f);
-let S = {mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
+let S = {pick: false, sure: false, mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
 try { const o = JSON.parse(localStorage.getItem("my-map") || "{}"); S = {...S, g: o.g || [], sort: o.sort || S.sort, h: o.h || 44}; } catch {}
 S.g = S.g.filter(g => GR[g]);
 const save = () => { try { localStorage.setItem("my-map", JSON.stringify({g: S.g, sort: S.sort, h: S.h})); } catch {} };
@@ -91,6 +91,7 @@ const km = m => m < 950 ? Math.max(10, Math.round(m / 10) * 10) + " m" : m < 995
 
 const when = () => S.mode === "at" ? S.day * DAY + S.t : now().m;
 const words = (p, t) => {
+  if (p.zl) return ["shut", p.zl];
   if (p.z === "paused") return ["shut", "Temporarily closed"];
   if (p.z === "nohours") return ["shut", "Hours not listed"];
   const s = stateAt(p, t);
@@ -119,14 +120,16 @@ let meDot, meRing, follow = false, watch = null, first = true, lastDraw = null;
 const isMobile = () => innerWidth < 900;
 
 /* ---------- list ---------- */
+const fuzzy = t => { const d = plus(base, Math.floor(t / DAY)); return HOLI.has(d) || (d > DATA.covered && d <= "2027-01-06"); };
 function shown() {
   const t = when(), w = q.trim().toLocaleLowerCase("de");
   return P.filter(p => {
+    if (S.pick && !(p.f >= 2)) return false;
     if (S.g.length && !S.g.includes(p.g)) return false;
     if (w && !`${p.n} ${p.k} ${p.a} ${p.d || ""} ${p.y1 || ""}`.toLocaleLowerCase("de").includes(w)) return false;
     if (S.mode === "all") return true;
     if (p.z) return false;
-    const s = stateAt(p, t); return s.open && s.until - t >= S.stay;
+    const s = stateAt(p, t); return s.open && s.until - t >= S.stay && !(S.sure && fuzzy(t) && s.c);
   });
 }
 const HD = ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01"];
@@ -148,7 +151,8 @@ function detail(p) {
     ${p.u && p.u.length ? `<p class="src">Sources: ${p.u.map(u => { let h = u; try { h = new URL(u).hostname.replace(/^www\./, ""); } catch {} return /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(h)}</a>` : ""; }).join(", ")}</p>` : ""}
   </div>`;
 }
-const FIT = {3: "Top pick for you", 2: "Likely to suit you"};
+const FIT = {3: "Top pick for you", 2: "Likely to suit you", 0: "Probably not for you"};
+const xline = p => p.z || base > "2026-12-26" ? "" : HD.slice(0, 3).filter(x => x >= base).map(x => { const o = hoursOn(p, x); return `${+x.slice(8)} Dec ${o.c === "?" ? "unconfirmed" : pretty(o.h).toLowerCase().replace(/(\d\d):00/g, "$1")}`.replace(/ /g, "\u00a0"); }).join(" · ");
 function draw() {
   const n = now(); if (n.d !== base) { base = n.d; days(); }
   const t = when(), L1 = shown();
@@ -160,12 +164,12 @@ function draw() {
     if (on.has(p.i) || p.i === sel) { if (p._k !== k) { p._m.setIcon(icon(p, c, p.i === sel)); p._m.setZIndexOffset(p.i === sel ? 2000 : c === "shut" ? 0 : 500); p._k = k; } if (!map.hasLayer(p._m)) p._m.addTo(map); }
     else if (map.hasLayer(p._m)) p._m.remove();
   }
-  const at = S.mode === "at" ? `open ${dlabel(plus(base, Math.floor(t / DAY)))} at ${hm(t)}` : S.mode === "now" ? `open now, ${hm(t)}` : "places";
+  const at = S.mode === "at" ? `open ${dlabel(plus(base, Math.floor(t / DAY)))} at ${hm(t)}` : S.mode === "now" ? `open now, ${hm(t)}` : L1.length === 1 ? "place" : "places";
   $("count").textContent = `${L1.length} ${at}${me && S.sort === "near" ? ", nearest first" : ""}`;
   const top = $("list").scrollTop;
   $("rows").innerHTML = L1.map(p => {
     const [c, w, u] = words(p, t);
-    return `<li id="p${p.i}" class="${c}"><button class="hd" type="button" data-i="${p.i}" aria-expanded="${p.i === sel}"><span class="ic">${svg(p.g)}</span><b>${esc(p.n)}</b><span class="km">${me ? km(dist(me, p)) : ""}</span><span class="st">${esc(p.k)}${FIT[p.f] ? ` · <span class="fit">${FIT[p.f]}</span>` : ""}<br><em>${esc(w)}</em>${u === "?" ? ' <span class="ub">· holiday hours not confirmed</span>' : ""}</span></button>${p.i === sel ? detail(p) : ""}</li>`;
+    return `<li id="p${p.i}" class="${c}"><button class="hd" type="button" data-i="${p.i}" aria-expanded="${p.i === sel}"><span class="ic">${svg(p.g)}</span><b>${esc(p.n)}</b><span class="km">${me ? km(dist(me, p)) : ""}</span><span class="st">${esc(p.k)}${FIT[p.f] ? ` · <span class="fit">${FIT[p.f]}</span>` : ""}<br><em>${esc(w)}</em>${u === "?" ? ' <span class="ub">· holiday hours not confirmed</span>' : ""}${S.mode === "all" && xline(p) ? `<br><span class="xl">${esc(xline(p))}</span>` : ""}</span></button>${p.i === sel ? detail(p) : ""}</li>`;
   }).join("") || `<li class="none">Nothing matches. Try another time or fewer filters.</li>`;
   $("list").scrollTop = top; lastDraw = me && {...me};
 }
@@ -186,14 +190,14 @@ function ui() {
   document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === S.mode));
   $("atbox").hidden = S.mode !== "at"; $("stay").hidden = S.mode === "all";
   $("t").value = S.t; $("tOut").textContent = hm(S.t) + (S.t >= DAY ? `, night to ${dlabel(plus(base, S.day + 1))}` : `, ${S.day ? dlabel(plus(base, S.day)) : "today"}`);
-  $("groups").innerHTML = Object.entries(GR).map(([k, v]) => `<button class="chip" type="button" data-g="${k}" aria-pressed="${S.g.includes(k)}">${v[0]}<small>${P.filter(p => p.g === k).length}</small></button>`).join("");
+  $("groups").innerHTML = (S.mode !== "all" && fuzzy(when()) ? `<button class="chip" type="button" data-sure="1" aria-pressed="${S.sure}">Confirmed hours only</button>` : "") + (hasFit ? `<button class="chip" type="button" data-pick="1" aria-pressed="${S.pick}">Picks for me<small>${P.filter(p => p.f >= 2).length}</small></button>` : "") + Object.entries(GR).map(([k, v]) => `<button class="chip" type="button" data-g="${k}" aria-pressed="${S.g.includes(k)}">${v[0]}<small>${P.filter(p => p.g === k).length}</small></button>`).join("");
   document.querySelectorAll("[data-d]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.d === S.day));
   if (sel >= 0 && !shown().some(p => p.i === sel)) sel = -1;
   save(); draw();
 }
 document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("[data-mode]"); if (!b) return; if (b.dataset.mode === "at" && S.mode !== "at") { S.day = 0; S.t = Math.min(1620, Math.max(360, Math.ceil(now().m / 30) * 30)); } S.mode = b.dataset.mode; ui(); $("list").scrollTop = 0; });
 $("days").addEventListener("click", e => { const b = e.target.closest("[data-d]"); if (b) { S.day = +b.dataset.d; ui(); } });
-$("groups").addEventListener("click", e => { const b = e.target.closest("[data-g]"); if (!b) return; const g = b.dataset.g, x = $("groups").scrollLeft; S.g = S.g.includes(g) ? S.g.filter(y => y !== g) : [...S.g, g]; ui(); $("groups").scrollLeft = x; });
+$("groups").addEventListener("click", e => { if (e.target.closest("[data-pick],[data-sure]")) { if (e.target.closest("[data-sure]")) S.sure = !S.sure; else S.pick = !S.pick; const x = $("groups").scrollLeft; ui(); $("groups").scrollLeft = x; return; } const b = e.target.closest("[data-g]"); if (!b) return; const g = b.dataset.g, x = $("groups").scrollLeft; S.g = S.g.includes(g) ? S.g.filter(y => y !== g) : [...S.g, g]; ui(); $("groups").scrollLeft = x; });
 $("t").addEventListener("input", e => { S.t = +e.target.value; ui(); });
 $("stay").addEventListener("change", e => { S.stay = +e.target.value; ui(); });
 $("sort").addEventListener("change", e => { S.sort = e.target.value; ui(); $("list").scrollTop = 0; });
@@ -202,7 +206,7 @@ $("rows").addEventListener("click", e => { const b = e.target.closest(".hd"); if
 $("fit").addEventListener("click", () => { setFollow(false); const l = shown(); if (l.length) map.fitBounds(l.map(p => [p.y, p.x]), {padding: [30, 30], maxZoom: 15}); });
 
 /* map height: tap to toggle, drag to set */
-function size(h) { S.h = h; $("app").className = ""; $("mapwrap").style.height = isMobile() ? h + "%" : ""; map.invalidateSize({pan: false}); save(); }
+function size(h) { S.h = h; $("app").className = ""; $("mapwrap").style.height = isMobile() ? h + "%" : ""; $("mapbtns").classList.toggle("flat", isMobile() && h < 30); map.invalidateSize({pan: false}); save(); }
 let drag = null;
 $("grip").addEventListener("pointerdown", e => { drag = {y: e.clientY, h: S.h, moved: false}; $("grip").setPointerCapture(e.pointerId); });
 $("grip").addEventListener("pointermove", e => { if (!drag) return; const d = e.clientY - drag.y; if (Math.abs(d) > 4) drag.moved = true; if (drag.moved) size(Math.round(Math.min(78, Math.max(14, drag.h + d / innerHeight * 100)))); });
@@ -241,6 +245,6 @@ map.on("dragstart", () => setFollow(false));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (watch != null) start(); draw(); } });
 setInterval(() => { if (!document.hidden && S.mode === "now") draw(); }, 30000);
 
-$("foot").innerHTML = `<p>Hours, ratings and positions come from Google Maps, read on ${dlabel(DATA.checked)} 2026. Dated holiday hours cover the days up to ${dlabel(DATA.covered)}. After that you see the usual weekly hours. Distances are straight lines.</p><p>No longer there: ${DATA.gone.map(esc).join(", ")}.</p><p>Your location stays on this phone.</p>`;
+$("foot").innerHTML = `<p>Hours, ratings and positions come from Google Maps, read on ${dlabel(DATA.checked)} 2026. Dated holiday hours cover the days up to ${dlabel(DATA.covered)}. After that you see the usual weekly hours. Distances are straight lines.</p><p>No longer there: ${DATA.gone.map(esc).join(", ")}.</p><p>What each place is comes from its own site, press or Google reviews. The "For you" notes are Claude's judgement. Where a museum's own site gave different holiday hours from Google, you see the museum's.</p><p>Your location stays on this phone.</p>`;
 days(); size(S.h); ui(); start();
 })();

@@ -91,3 +91,6 @@ summary{cursor:pointer;font-weight:620;min-height:32px;align-content:center}
 .leaflet-container .leaflet-control-attribution{font-size:11px}
 @media(prefers-color-scheme:dark){.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.88)}.leaflet-container .leaflet-control-attribution{background:#14171ccc;color:#c9cfd8}.leaflet-control-attribution a{color:#9dbdff}}
 @media(min-width:900px){#app{flex-direction:row-reverse}#mapwrap,#app[class] #mapwrap{height:100%;flex:1 1 0}#sheet{flex:0 0 440px;border-right:1px solid var(--line)}#grip{display:none}#filters{padding-top:14px}}
+.xl{font-size:14px}
+li.shut .fit{color:var(--mute)}
+#mapbtns.flat{grid-auto-flow:column}

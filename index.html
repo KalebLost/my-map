@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>My map</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="format-detection" content="telephone=no,address=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My map">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="gate" role="status"><div><h1 id="gateT">Loading the map</h1><p id="gateP"></p></div></div>
+<div id="app" hidden>
+  <div id="mapwrap">
+    <div id="map" aria-label="Map"></div>
+    <div id="mapbtns">
+      <button id="locate" type="button" aria-label="Show and follow my location" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle class="dot" cx="12" cy="12" r="2.4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+      <button id="fit" type="button" aria-label="Show all listed places"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+    <div id="gps" role="status" hidden><span id="gpsT"></span><button id="gpsB" type="button">Use my location</button></div>
+  </div>
+  <section id="sheet" aria-label="Places">
+    <button id="grip" type="button" aria-label="Drag or tap to resize the map"><i></i></button>
+    <div id="filters">
+      <div class="seg" role="group" aria-label="Opening time">
+        <button type="button" data-mode="now">Open now</button>
+        <button type="button" data-mode="at">Open at…</button>
+        <button type="button" data-mode="all">All places</button>
+      </div>
+      <div id="atbox" hidden>
+        <div class="row scroll" id="days" role="group" aria-label="Day"></div>
+        <label class="slide"><output id="tOut" for="t"></output><input id="t" type="range" min="360" max="1620" step="30"></label>
+      </div>
+      <div class="row scroll" id="groups" role="group" aria-label="Kind of place"></div>
+      <div class="row tools">
+        <input id="q" type="search" placeholder="Search" aria-label="Search places" autocomplete="off">
+        <select id="sort" aria-label="Sort by"></select>
+        <select id="stay" aria-label="Stays open for at least">
+          <option value="0">Any stay</option><option value="60">Open 1 h more</option><option value="120">Open 2 h more</option><option value="180">Open 3 h more</option>
+        </select>
+      </div>
+    </div>
+    <div id="list">
+      <p id="count" aria-live="polite"></p>
+      <ul id="rows"></ul>
+      <footer id="foot"></footer>
+    </div>
+  </section>
+</div>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

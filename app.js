@@ -1,0 +1,246 @@
+"use strict";
+(async () => {
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gate = (t, p) => { $("gateT").textContent = t; $("gateP").textContent = p; };
+addEventListener("hashchange", () => location.reload());
+
+/* ---------- unlock ---------- */
+const DATA = await (async () => {
+  const k = location.hash.slice(1);
+  if (!/^[\w-]{43}$/.test(k)) { gate("This map is locked", "Open it with the full link, including everything after the # sign."); return; }
+  try {
+    const raw = Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/") + "="), c => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    const r = await fetch("places.enc", {cache: "no-cache"});
+    if (!r.ok) throw new Error("net");
+    const b = new Uint8Array(await r.arrayBuffer());
+    const d = await crypto.subtle.decrypt({name: "AES-GCM", iv: b.slice(0, 12)}, key, b.slice(12));
+    return JSON.parse(new TextDecoder().decode(d));
+  } catch (e) {
+    if (e.name === "OperationError" || e.name === "InvalidCharacterError") gate("This link doesn't fit", "The key after the # sign is wrong or out of date. Ask for the current link.");
+    else gate("The map didn't load", "Check your connection, then reload the page.");
+  }
+})();
+if (!DATA) return;
+$("gate").hidden = true; $("app").hidden = false;
+
+/* ---------- time: always Berlin, whatever the phone is set to ---------- */
+const DAY = 1440, WD = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], MO = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const fmtB = new Intl.DateTimeFormat("en-GB", {timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+const now = () => { const o = {}; for (const x of fmtB.formatToParts(new Date())) o[x.type] = x.value; return {d: `${o.year}-${o.month}-${o.day}`, m: +o.hour * 60 + +o.minute}; };
+const utc = ds => { const [y, m, d] = ds.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+const plus = (ds, n) => { const t = utc(ds); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const dow = ds => (utc(ds).getUTCDay() + 6) % 7;
+const dlabel = ds => `${WD[dow(ds)]} ${+ds.slice(8)} ${MO[+ds.slice(5, 7) - 1]}`;
+const hm = m => { m = ((m % DAY) + DAY) % DAY; return String(m / 60 | 0).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+
+const SHUTDAY = new Set(["2026-12-25", "2026-12-26", "2027-01-01"]);
+const HOLI = new Set(["2026-12-24", "2026-12-31", ...SHUTDAY]);
+/* c: "" fine, "?" holiday hours not confirmed, "law" shops closed on a public holiday */
+const hoursOn = (p, ds) => {
+  if (p.z) return {h: null, c: ""};
+  if (p.s[ds] != null) return {h: p.s[ds], c: "", dated: 1};
+  const h = p.w[dow(ds)];
+  if (h === "24h" || h === "-") return {h, c: ""};
+  if (p.t && SHUTDAY.has(ds)) return {h: "-", c: "law"};
+  if (HOLI.has(ds) || (ds > DATA.covered && ds <= "2027-01-06")) return {h, c: "?"};
+  return {h, c: ""};
+};
+const parse = h => !h || h === "-" ? [] : h === "24h" ? [[0, DAY]] : h.split(",").map(r => { const [a, b] = r.split("-").map(t => +t.slice(0, 2) * 60 + +t.slice(3)); return [a, b <= a ? b + DAY : b]; });
+const pretty = h => h == null ? "Not listed" : h === "-" ? "Closed" : h === "24h" ? "Open all day" : h.replace(/24:00/g, "00:00").replace(/-/g, "–").replace(/,/g, ", ");
+
+let base = now().d;
+const spans = p => {
+  if (p._b === base) return p._s;
+  const out = [];
+  for (let i = -1; i <= 9; i++) { const o = hoursOn(p, plus(base, i)); for (const [a, b] of parse(o.h)) out.push([i * DAY + a, i * DAY + b, o.c]); }
+  out.sort((a, b) => a[0] - b[0]);
+  const m = [];
+  for (const s of out) { const l = m[m.length - 1]; if (l && s[0] <= l[1]) { l[1] = Math.max(l[1], s[1]); l[2] = l[2] || s[2]; } else m.push([...s]); }
+  p._b = base; return p._s = m;
+};
+const stateAt = (p, t) => {
+  const s = spans(p), cur = s.find(x => t >= x[0] && t < x[1]);
+  return cur ? {open: 1, until: cur[1], c: cur[2]} : {open: 0, next: s.find(x => x[0] > t)};
+};
+
+/* ---------- state ---------- */
+const GR = {
+  food: ["Food and drink", '<path d="M7 3v6a2.5 2.5 0 0 0 5 0V3M9.500 11.500V21M17 21v-7h-2.500C14.500 8 15.500 4 17 3z"/>'],
+  art: ["Art", '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 16l5-5 4 4 3-3 4 4"/>'],
+  climb: ["Climbing", '<path d="M3 20L9.500 7l4 7.500L15.500 11 21 20z"/>'],
+  shop: ["Shops", '<path d="M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0"/>'],
+  sight: ["Sights", '<path d="M12 3l5 7h-3l4 6H6l4-6H7zM12 16v5"/>']
+};
+const svg = g => `<svg viewBox="0 0 24 24" aria-hidden="true">${GR[g][1]}</svg>`;
+const P = DATA.places; P.forEach((p, i) => p.i = i);
+const hasFit = P.some(p => p.f);
+let S = {mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
+try { const o = JSON.parse(localStorage.getItem("my-map") || "{}"); S = {...S, g: o.g || [], sort: o.sort || S.sort, h: o.h || 44}; } catch {}
+S.g = S.g.filter(g => GR[g]);
+const save = () => { try { localStorage.setItem("my-map", JSON.stringify({g: S.g, sort: S.sort, h: S.h})); } catch {} };
+let me = null, sel = -1, q = "";
+
+$("sort").innerHTML = `<option value="near">Nearest</option>${hasFit ? '<option value="fit">Best for me</option>' : ""}<option value="close">Closing soonest</option><option value="rate">Top rated</option><option value="name">A to Z</option>`;
+if (![...$("sort").options].some(o => o.value === S.sort)) S.sort = "near";
+$("sort").value = S.sort;
+
+const dist = (a, p) => { const r = Math.PI / 180, x = (p.x - a.lng) * r * Math.cos((p.y + a.lat) / 2 * r), y = (p.y - a.lat) * r; return Math.hypot(x, y) * 6371000; };
+const km = m => m < 950 ? Math.max(10, Math.round(m / 10) * 10) + " m" : m < 9950 ? (m / 1000).toFixed(1) + " km" : Math.round(m / 1000) + " km";
+
+const when = () => S.mode === "at" ? S.day * DAY + S.t : now().m;
+const words = (p, t) => {
+  if (p.z === "paused") return ["shut", "Temporarily closed"];
+  if (p.z === "nohours") return ["shut", "Hours not listed"];
+  const s = stateAt(p, t);
+  if (s.open) {
+    const left = s.until - t;
+    if (left > 3 * DAY) return ["open", "Open all day"];
+    return [left <= 60 ? "soon" : "open", left <= 60 && S.mode !== "at" ? `Closes in ${left} min` : `Open until ${hm(s.until)}`, s.c];
+  }
+  if (!s.next) return ["shut", "Closed for the next days"];
+  const a = Math.floor(s.next[0] / DAY), b = Math.floor(t / DAY);
+  return ["shut", `Closed, opens ${a === b ? "" : a === b + 1 && S.mode !== "at" ? "tomorrow " : dlabel(plus(base, a)) + " "}${hm(s.next[0])}`, s.next[2]];
+};
+
+/* ---------- map ---------- */
+const map = L.map("map", {zoomControl: false, attributionControl: true}).setView([52.512, 13.39], 12);
+map.attributionControl.setPrefix(false);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}).addTo(map);
+const z16 = () => $("map").classList.toggle("z16", map.getZoom() >= 16); map.on("zoomend", z16); z16();
+const icon = (p, c, on) => L.divIcon({className: `pin ${c}${on ? " sel" : ""}`, html: svg(p.g), iconSize: on ? [36, 36] : [28, 28]});
+for (const p of P) {
+  const n = document.createElement("span"); n.textContent = p.n;
+  p._m = L.marker([p.y, p.x], {icon: icon(p, "shut"), title: p.n, alt: p.n, keyboard: false}).bindTooltip(n, {permanent: true, direction: "right", offset: [12, 0], className: "lbl"});
+  p._m.on("click", () => pick(p.i, true));
+}
+let meDot, meRing, follow = false, watch = null, first = true, lastDraw = null;
+const isMobile = () => innerWidth < 900;
+
+/* ---------- list ---------- */
+function shown() {
+  const t = when(), w = q.trim().toLocaleLowerCase("de");
+  return P.filter(p => {
+    if (S.g.length && !S.g.includes(p.g)) return false;
+    if (w && !`${p.n} ${p.k} ${p.a} ${p.d || ""} ${p.y1 || ""}`.toLocaleLowerCase("de").includes(w)) return false;
+    if (S.mode === "all") return true;
+    if (p.z) return false;
+    const s = stateAt(p, t); return s.open && s.until - t >= S.stay;
+  });
+}
+const HD = ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01"];
+function detail(p) {
+  const g = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.n + ", " + p.a)}&query_place_id=${encodeURIComponent(p.p)}`;
+  const d = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.n + ", " + p.a)}&destination_place_id=${encodeURIComponent(p.p)}&travelmode=transit`;
+  const hol = p.z ? "" : HD.filter(x => x >= base).map(x => { const o = hoursOn(p, x);
+    return `<div><span>${dlabel(x)}</span><b class="${o.c === "?" ? "m" : o.h === "-" ? "n" : "y"}">${esc(o.c === "?" ? "Not confirmed" : pretty(o.h))}</b>${o.c === "?" ? `<span>usually ${esc(pretty(o.h))}</span>` : o.c === "law" ? "<span>public holiday</span>" : ""}</div>`; }).join("");
+  const wk = p.z ? "" : `<details><summary>Next seven days</summary><dl class="wk">${[0,1,2,3,4,5,6].map(i => { const x = plus(base, i), o = hoursOn(p, x); return `<dt class="${i ? "" : "td"}">${dlabel(x)}</dt><dd class="${i ? "" : "td"}">${esc(pretty(o.h))}${o.c === "?" ? ' <span class="ub">not confirmed</span>' : ""}</dd>`; }).join("")}</dl></details>`;
+  return `<div class="more">
+    ${p.d ? `<p>${esc(p.d)}</p>` : ""}
+    ${p.y1 ? `<p><span class="k">For you:</span> ${esc(p.y1)}</p>` : ""}
+    ${p.b ? `<p><span class="k">Go for:</span> ${esc(p.b)}</p>` : ""}
+    ${p.o ? `<p><span class="k">Good to know:</span> ${esc(p.o)}</p>` : ""}
+    ${p.v ? `<p class="warn">${esc(p.v)}</p>` : ""}
+    ${hol ? `<div class="hol">${hol}</div>` : ""}${wk}
+    <p>${esc(p.a)}<br>${p.r} of 5 on Google from ${p.c.toLocaleString("en")} reviews${p.e ? `, ${esc(p.e)}` : ""}</p>
+    <div class="acts"><a href="${esc(d)}" target="_blank" rel="noopener">Directions</a><a href="${esc(g)}" target="_blank" rel="noopener">Google Maps</a></div>
+    ${p.u && p.u.length ? `<p class="src">Sources: ${p.u.map(u => { let h = u; try { h = new URL(u).hostname.replace(/^www\./, ""); } catch {} return /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(h)}</a>` : ""; }).join(", ")}</p>` : ""}
+  </div>`;
+}
+const FIT = {3: "Top pick for you", 2: "Likely to suit you"};
+function draw() {
+  const n = now(); if (n.d !== base) { base = n.d; days(); }
+  const t = when(), L1 = shown();
+  const key = {near: p => me ? dist(me, p) : p.n, close: p => { const s = p.z ? {} : stateAt(p, t); return s.open ? s.until : 1e6 + (s.next ? s.next[0] : 1e6); }, rate: p => -p.r * 1e6 - p.c, name: p => p.n, fit: p => -(p.f || 0) * 1e8 + (me ? dist(me, p) : 0)}[S.sort];
+  L1.sort((a, b) => { const x = key(a), y = key(b); return typeof x === "string" ? x.localeCompare(y, "de") : x - y; });
+  const on = new Set(L1.map(p => p.i));
+  for (const p of P) {
+    const [c] = words(p, t), k = c + (p.i === sel);
+    if (on.has(p.i) || p.i === sel) { if (p._k !== k) { p._m.setIcon(icon(p, c, p.i === sel)); p._m.setZIndexOffset(p.i === sel ? 2000 : c === "shut" ? 0 : 500); p._k = k; } if (!map.hasLayer(p._m)) p._m.addTo(map); }
+    else if (map.hasLayer(p._m)) p._m.remove();
+  }
+  const at = S.mode === "at" ? `open ${dlabel(plus(base, Math.floor(t / DAY)))} at ${hm(t)}` : S.mode === "now" ? `open now, ${hm(t)}` : "places";
+  $("count").textContent = `${L1.length} ${at}${me && S.sort === "near" ? ", nearest first" : ""}`;
+  const top = $("list").scrollTop;
+  $("rows").innerHTML = L1.map(p => {
+    const [c, w, u] = words(p, t);
+    return `<li id="p${p.i}" class="${c}"><button class="hd" type="button" data-i="${p.i}" aria-expanded="${p.i === sel}"><span class="ic">${svg(p.g)}</span><b>${esc(p.n)}</b><span class="km">${me ? km(dist(me, p)) : ""}</span><span class="st">${esc(p.k)}${FIT[p.f] ? ` · <span class="fit">${FIT[p.f]}</span>` : ""}<br><em>${esc(w)}</em>${u === "?" ? ' <span class="ub">· holiday hours not confirmed</span>' : ""}</span></button>${p.i === sel ? detail(p) : ""}</li>`;
+  }).join("") || `<li class="none">Nothing matches. Try another time or fewer filters.</li>`;
+  $("list").scrollTop = top; lastDraw = me && {...me};
+}
+function pick(i, fromMap) {
+  sel = !fromMap && sel === i ? -1 : i;
+  if (sel < 0) return draw();
+  const p = P[i]; setFollow(false); draw();
+  if (!fromMap) { if (S.h < 30 && isMobile()) size(44); map.setView([p.y, p.x], Math.max(map.getZoom(), 15), {animate: true}); }
+  else if (S.h > 60 && isMobile()) size(44);
+  const el = $("p" + i); if (el) $("list").scrollTop += el.getBoundingClientRect().top - $("list").getBoundingClientRect().top;
+}
+
+/* ---------- controls ---------- */
+function days() {
+  $("days").innerHTML = [0,1,2,3,4,5,6,7,8,9].slice(0, 9).map(i => `<button class="chip" type="button" data-d="${i}" aria-pressed="${i === S.day}">${i === 0 ? "Today" : i === 1 ? "Tomorrow" : dlabel(plus(base, i))}</button>`).join("");
+}
+function ui() {
+  document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === S.mode));
+  $("atbox").hidden = S.mode !== "at"; $("stay").hidden = S.mode === "all";
+  $("t").value = S.t; $("tOut").textContent = hm(S.t) + (S.t >= DAY ? `, night to ${dlabel(plus(base, S.day + 1))}` : `, ${S.day ? dlabel(plus(base, S.day)) : "today"}`);
+  $("groups").innerHTML = Object.entries(GR).map(([k, v]) => `<button class="chip" type="button" data-g="${k}" aria-pressed="${S.g.includes(k)}">${v[0]}<small>${P.filter(p => p.g === k).length}</small></button>`).join("");
+  document.querySelectorAll("[data-d]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.d === S.day));
+  if (sel >= 0 && !shown().some(p => p.i === sel)) sel = -1;
+  save(); draw();
+}
+document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("[data-mode]"); if (!b) return; if (b.dataset.mode === "at" && S.mode !== "at") { S.day = 0; S.t = Math.min(1620, Math.max(360, Math.ceil(now().m / 30) * 30)); } S.mode = b.dataset.mode; ui(); $("list").scrollTop = 0; });
+$("days").addEventListener("click", e => { const b = e.target.closest("[data-d]"); if (b) { S.day = +b.dataset.d; ui(); } });
+$("groups").addEventListener("click", e => { const b = e.target.closest("[data-g]"); if (!b) return; const g = b.dataset.g, x = $("groups").scrollLeft; S.g = S.g.includes(g) ? S.g.filter(y => y !== g) : [...S.g, g]; ui(); $("groups").scrollLeft = x; });
+$("t").addEventListener("input", e => { S.t = +e.target.value; ui(); });
+$("stay").addEventListener("change", e => { S.stay = +e.target.value; ui(); });
+$("sort").addEventListener("change", e => { S.sort = e.target.value; ui(); $("list").scrollTop = 0; });
+$("q").addEventListener("input", e => { q = e.target.value; draw(); });
+$("rows").addEventListener("click", e => { const b = e.target.closest(".hd"); if (b) pick(+b.dataset.i); });
+$("fit").addEventListener("click", () => { setFollow(false); const l = shown(); if (l.length) map.fitBounds(l.map(p => [p.y, p.x]), {padding: [30, 30], maxZoom: 15}); });
+
+/* map height: tap to toggle, drag to set */
+function size(h) { S.h = h; $("app").className = ""; $("mapwrap").style.height = isMobile() ? h + "%" : ""; map.invalidateSize({pan: false}); save(); }
+let drag = null;
+$("grip").addEventListener("pointerdown", e => { drag = {y: e.clientY, h: S.h, moved: false}; $("grip").setPointerCapture(e.pointerId); });
+$("grip").addEventListener("pointermove", e => { if (!drag) return; const d = e.clientY - drag.y; if (Math.abs(d) > 4) drag.moved = true; if (drag.moved) size(Math.round(Math.min(78, Math.max(14, drag.h + d / innerHeight * 100)))); });
+$("grip").addEventListener("pointerup", () => { const d = drag; drag = null; if (d && d.moved) $("grip").dataset.skip = "1"; });
+$("grip").addEventListener("click", () => { if ($("grip").dataset.skip) { delete $("grip").dataset.skip; return; } size(S.h > 30 ? 16 : 44); });
+addEventListener("resize", () => size(S.h));
+
+/* ---------- live location ---------- */
+function setFollow(v) { follow = v; $("locate").setAttribute("aria-pressed", v); }
+function tell(t, btn) { $("gps").hidden = !t; $("gpsT").textContent = t || ""; $("gpsB").hidden = !btn; }
+function got(o) {
+  const c = o.coords; me = {lat: c.latitude, lng: c.longitude}; $("locate").classList.add("on");
+  if (!meDot) {
+    meRing = L.circle(me, {radius: c.accuracy, stroke: false, fillColor: "#1a66ff", fillOpacity: .13, interactive: false}).addTo(map);
+    meDot = L.marker(me, {icon: L.divIcon({className: "me", html: "<i></i>", iconSize: [22, 22]}), interactive: false, zIndexOffset: 3000, title: "You are here"}).addTo(map);
+  } else { meDot.setLatLng(me); meRing.setLatLng(me).setRadius(c.accuracy); }
+  const far = dist(me, {y: 52.512, x: 13.39});
+  if (first) { first = false; if (far < 60000) { setFollow(true); map.setView(me, 14); } }
+  else if (follow) map.panTo(me);
+  tell(far > 60000 ? `You're ${km(far)} from central Berlin. The dot is on the map where you are.` : c.accuracy > 500 ? `Rough position, within ${km(c.accuracy)}. Turn on Precise Location for a sharper dot.` : "");
+  if (!lastDraw || dist(lastDraw, {y: me.lat, x: me.lng}) > 25) draw();
+}
+function lost(e) {
+  if (e.code === 1) { stop(); $("locate").classList.remove("on"); tell("Location is blocked for this page. Allow it in your browser's site settings, then tap the button.", true); }
+  else if (!me) tell("Looking for your position. This works better near a window or outside.", true);
+}
+function stop() { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; }
+function start() {
+  if (!navigator.geolocation) return tell("This browser can't share its location.", false);
+  stop(); if (!me) tell("Allow location to see yourself on the map.", true);
+  watch = navigator.geolocation.watchPosition(got, lost, {enableHighAccuracy: true, maximumAge: 4000, timeout: 20000});
+}
+$("gpsB").addEventListener("click", start);
+$("locate").addEventListener("click", () => { if (!me) return start(); setFollow(!follow); if (follow) map.setView(me, Math.max(map.getZoom(), 15)); });
+map.on("dragstart", () => setFollow(false));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (watch != null) start(); draw(); } });
+setInterval(() => { if (!document.hidden && S.mode === "now") draw(); }, 30000);
+
+$("foot").innerHTML = `<p>Hours, ratings and positions come from Google Maps, read on ${dlabel(DATA.checked)} 2026. Dated holiday hours cover the days up to ${dlabel(DATA.covered)}. After that you see the usual weekly hours. Distances are straight lines.</p><p>No longer there: ${DATA.gone.map(esc).join(", ")}.</p><p>Your location stays on this phone.</p>`;
+days(); size(S.h); ui(); start();
+})();

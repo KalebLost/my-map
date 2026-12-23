@@ -68,7 +68,7 @@ const stateAt = (p, t) => {
   return cur ? {open: 1, until: cur[1], c: cur[2]} : {open: 0, next: s.find(x => x[0] > t)};
 };
 
-const FROM = {own: "their own notice", google: "Google entry", booking: "booking page", press: "this year's press"};
+const FROM = {you: "you have a table", own: "their own notice", google: "Google entry", booking: "booking page", press: "this year's press"};
 
 /* ---------- state ---------- */
 const GR = {
@@ -82,10 +82,10 @@ const GR = {
 const svg = g => `<svg viewBox="0 0 24 24" aria-hidden="true">${GR[g][1]}</svg>`;
 const P = DATA.places; P.forEach((p, i) => p.i = i);
 const hasFit = P.some(p => p.f);
-let S = {tab: "map", pd: "", pv: {}, done: [], pick: false, sure: false, mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
-try { const o = JSON.parse(localStorage.getItem("my-map") || "{}"); S = {...S, g: o.g || [], sort: o.sort || S.sort, h: o.h || 44, tab: o.tab || "map", pd: o.pd || "", pv: o.pv || {}, done: o.done || []}; } catch {}
+let S = {tab: "map", pd: "", pv: {}, done: [], defs: [], pick: false, sure: false, mode: "now", day: 0, t: 1140, g: [], sort: "near", stay: 0, h: 44};
+try { const o = JSON.parse(localStorage.getItem("my-map") || "{}"); S = {...S, g: o.g || [], sort: o.sort || S.sort, h: o.h || 44, tab: o.tab || "map", pd: o.pd || "", pv: o.pv || {}, done: o.done || [], defs: o.defs || []}; } catch {}
 S.g = S.g.filter(g => GR[g]);
-const save = () => { try { localStorage.setItem("my-map", JSON.stringify({g: S.g, sort: S.sort, h: S.h, tab: S.tab, pd: S.pd, pv: S.pv, done: S.done})); } catch {} };
+const save = () => { try { localStorage.setItem("my-map", JSON.stringify({g: S.g, sort: S.sort, h: S.h, tab: S.tab, pd: S.pd, pv: S.pv, done: S.done, defs: S.defs})); } catch {} };
 let me = null, sel = -1, q = "", R = null; /* R: the plan route shown on the map */
 const stopNo = p => R ? R.stops.findIndex(s => s.p === p.i) + 1 : 0;
 
@@ -261,7 +261,7 @@ $("foot").innerHTML = `<p>Holiday hours were checked on ${dlabel(DATA.checked)} 
 const PL = DATA.plan, LV = {3: ["hi", "High risk"], 2: ["mid", "Medium risk"], 1: ["lo", "Low risk"]};
 let line = null;
 const gdir = (from, p, mode) => `https://www.google.com/maps/dir/?api=1&origin=${from.y},${from.x}&destination=${p.p ? encodeURIComponent(p.n + ", " + p.a) + "&destination_place_id=" + encodeURIComponent(p.p) : p.y + "," + p.x}&travelmode=${mode}`;
-const cur = () => { const d = PL.days.find(x => x.d === S.pd) || PL.days[0], v = d.v[S.pv[d.d]] ? S.pv[d.d] : "A"; return {d, v, x: d.v[v]}; };
+const cur = () => { const d = PL.days.find(x => x.d === S.pd) || PL.days[0], v = d.v[S.pv[d.d]] ? S.pv[d.d] : d.def || "A"; return {d, v, x: d.v[v]}; };
 const risk = ([l, t]) => `<p class="risk ${LV[l][0]}"><b>${LV[l][1]}.</b> ${esc(t)}</p>`;
 const leg = (l, from, to) => `<li class="leg"><span>${esc(l.t)}</span><a href="${esc(gdir(from, to, l.w ? "walking" : "transit"))}" target="_blank" rel="noopener">Directions</a></li>`;
 function plan() {
@@ -270,7 +270,7 @@ function plan() {
   $("pvars").innerHTML = Object.entries(d.v).map(([k, o]) => `<button type="button" data-pv="${k}" aria-pressed="${k === v}"><b>${k}</b><span>${esc(o.t)}</span><small>${esc(o.k)}</small></button>`).join("");
   let from = PL.home, n = 0;
   const steps = x.stops.map(s => {
-    const p = P[s.p], o = hoursOn(p, d.d), l = s.leg ? leg(s.leg, s.home ? PL.home : from, p) : ""; from = p; n++;
+    const p = P[s.p], o = hoursOn(p, d.d), l = (s.pause ? leg(s.pause, from, PL.home) + `<li class="stop home"><i>S</i><div><p>${esc(s.pause.a)}</p></div></li>` : "") + (s.leg ? leg(s.leg, s.home ? PL.home : from, p) : ""); from = p; n++;
     return `${l}<li class="stop"><i>${n}</i><div><p class="tm">${esc(s.a)}–${esc(s.b)}${s.opt ? " <span>optional</span>" : ""}</p>
       <button class="pl" type="button" data-stop="${n - 1}">${esc(p.n)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.500-6-11a6 6 0 0 1 12 0c0 5.500-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg></button>
       <p class="hrs">Open ${esc(pretty(o.h))}${p.q && FROM[p.q[d.d]] ? `, ${FROM[p.q[d.d]]}` : ""}</p><p>${esc(s.t)}</p>${s.r ? risk(s.r) : ""}</div></li>`;
@@ -289,7 +289,7 @@ function route(on, i) {
   R = null; sel = -1;
   if (on) {
     const {d, v, x} = cur(); R = {stops: x.stops}; setFollow(false);
-    const pts = [PL.home, ...x.stops.map(s => P[s.p]), PL.home].map(p => [p.y, p.x]);
+    const pts = [...x.stops.flatMap((s, i) => s.home || !i ? [PL.home, P[s.p]] : [P[s.p]]), PL.home].map(p => [p.y, p.x]);
     line = L.layerGroup([L.polyline(pts, {color: "#1a66ff", weight: 3, opacity: .75, dashArray: "2 8", interactive: false}), L.marker(pts[0], {icon: L.divIcon({className: "pin home", html: "<b>S</b>", iconSize: [28, 28]}), title: PL.home.n, alt: PL.home.n, keyboard: false})]).addTo(map);
     $("routeT").textContent = `${dlabel(d.d)}, plan ${v}: ${x.t}`;
     tab("map"); if (S.h < 30 && isMobile()) size(44);
@@ -307,7 +307,7 @@ $("plan").addEventListener("click", e => {
   else route(true, k.stop == null ? null : +k.stop);
 });
 $("plan").addEventListener("change", e => { const id = e.target.dataset.done; if (!id) return; S.done = e.target.checked ? [...S.done, id] : S.done.filter(x => x !== id); save(); });
-if (PL) { if (!PL.days.some(d => d.d === S.pd) || S.pd < base) S.pd = (PL.days.find(d => d.d >= base) || PL.days[PL.days.length - 1]).d; }
+if (PL) { for (const d of PL.days) if (d.def && !S.defs.includes(d.d + d.def)) { S.defs = [...S.defs, d.d + d.def]; S.pv = {...S.pv, [d.d]: d.def}; } if (!PL.days.some(d => d.d === S.pd) || S.pd < base) S.pd = (PL.days.find(d => d.d >= base) || PL.days[PL.days.length - 1]).d; }
 else $("tabs").hidden = true;
 
 days(); size(S.h); ui(); tab(PL ? S.tab : "map"); start();

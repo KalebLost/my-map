@@ -117,6 +117,7 @@ li.shut .fit{color:var(--mute)}
 #plan p{margin:0;max-width:62ch}
 #pvars{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 14px}
 #pvars button{text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;display:grid;align-content:start;gap:2px}
+#pvars button:first-child:nth-last-child(3){grid-column:1/-1}
 #pvars b{font-size:20px;line-height:1.1}#pvars span{font-weight:640;line-height:1.25}#pvars small{font-size:14px;color:var(--mute);line-height:1.3}
 #pvars [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}#pvars [aria-pressed=true] small{color:inherit;opacity:.8}
 .lead{font-size:17px}.wx,.note{color:var(--mute);font-size:15px}
@@ -133,6 +134,7 @@ li.shut .fit{color:var(--mute)}
 .alt li{padding:8px 0;border-bottom:1px solid var(--line)}
 .stop{display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 12px}
 .stop>i{font-style:normal;font-weight:700;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center}
+.stop.home{align-items:center;margin:10px 0}.stop.home>i{background:var(--me)}
 .stop div{display:grid;gap:4px}
 .stop .tm{font-weight:680;font-variant-numeric:tabular-nums;line-height:30px}.stop .tm span{font-weight:450;color:var(--mute)}
 .pl{justify-self:start;display:inline-flex;gap:6px;align-items:center;min-height:36px;border:0;background:none;padding:0;font-size:18px;font-weight:700;text-align:left;color:var(--me);line-height:1.2}

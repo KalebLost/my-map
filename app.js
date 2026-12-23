@@ -37,13 +37,16 @@ const hm = m => { m = ((m % DAY) + DAY) % DAY; return String(m / 60 | 0).padStar
 
 const SHUTDAY = new Set(["2026-12-25", "2026-12-26", "2027-01-01"]);
 const HOLI = new Set(["2026-12-24", "2026-12-31", ...SHUTDAY]);
+/* Berlin shops must close by 14:00 on 24 December */
+const XMAS = "2026-12-24", by14 = h => h.split(",").filter(r => r < "14:00").map(r => { const [a, b] = r.split("-"); return `${a}-${b > "14:00" || b < a ? "14:00" : b}`; }).join(",") || "-";
 /* c: "" fine, "?" holiday hours not confirmed, "law" shops closed on a public holiday */
 const hoursOn = (p, ds) => {
   if (p.z) return {h: null, c: ""};
   if (p.s[ds] != null) return {h: p.s[ds], c: "", dated: 1};
   const h = p.w[dow(ds)];
-  if (h === "24h" || h === "-") return {h, c: ""};
+  if (h === "-" || (h === "24h" && !p.j)) return {h, c: ""};
   if (p.t && SHUTDAY.has(ds)) return {h: "-", c: "law"};
+  if (p.t && ds === XMAS) return {h: by14(h), c: "?", law: 1};
   if (HOLI.has(ds) || (ds > DATA.covered && ds <= "2027-01-06")) return {h, c: "?"};
   return {h, c: ""};
 };
@@ -65,9 +68,12 @@ const stateAt = (p, t) => {
   return cur ? {open: 1, until: cur[1], c: cur[2]} : {open: 0, next: s.find(x => x[0] > t)};
 };
 
+const FROM = {own: "their own notice", google: "Google entry", booking: "booking page", press: "this year's press"};
+
 /* ---------- state ---------- */
 const GR = {
   food: ["Food and drink", '<path d="M7 3v6a2.5 2.5 0 0 0 5 0V3M9.500 11.500V21M17 21v-7h-2.500C14.500 8 15.500 4 17 3z"/>'],
+  grocery: ["Groceries", '<path d="M3.500 10h17l-1.500 9.500h-14zM8 10l3-6M16 10l-3-6M9 13.500v3M12 13.500v3M15 13.500v3"/>'],
   art: ["Art", '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 16l5-5 4 4 3-3 4 4"/>'],
   climb: ["Climbing", '<path d="M3 20L9.500 7l4 7.500L15.500 11 21 20z"/>'],
   shop: ["Shops", '<path d="M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0"/>'],
@@ -132,12 +138,13 @@ function shown() {
     const s = stateAt(p, t); return s.open && s.until - t >= S.stay && !(S.sure && fuzzy(t) && s.c);
   });
 }
+const say = (p, x, o) => o.h === "-" && p.q && p.q[x] === "booking" ? "No tables" : pretty(o.h);
 const HD = ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01"];
 function detail(p) {
   const g = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.n + ", " + p.a)}&query_place_id=${encodeURIComponent(p.p)}`;
   const d = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.n + ", " + p.a)}&destination_place_id=${encodeURIComponent(p.p)}&travelmode=transit`;
   const hol = p.z ? "" : HD.filter(x => x >= base).map(x => { const o = hoursOn(p, x);
-    return `<div><span>${dlabel(x)}</span><b class="${o.c === "?" ? "m" : o.h === "-" ? "n" : "y"}">${esc(o.c === "?" ? "Not confirmed" : pretty(o.h))}</b>${o.c === "?" ? `<span>usually ${esc(pretty(o.h))}</span>` : o.c === "law" ? "<span>public holiday</span>" : ""}</div>`; }).join("");
+    return `<div><span>${dlabel(x)}</span><b class="${o.c === "?" ? "m" : o.h === "-" ? "n" : "y"}">${esc(o.c === "?" ? "Not confirmed" : say(p, x, o))}</b>${o.law ? "<span>14:00 at the latest, by law</span>" : o.c === "?" ? `<span>usually ${esc(pretty(o.h).toLowerCase())}</span>` : o.c === "law" ? "<span>shops shut by law</span>" : p.q && FROM[p.q[x]] ? `<span>${FROM[p.q[x]]}</span>` : !o.dated && o.h === "-" ? "<span>usual day off</span>" : ""}</div>`; }).join("");
   const wk = p.z ? "" : `<details><summary>Next seven days</summary><dl class="wk">${[0,1,2,3,4,5,6].map(i => { const x = plus(base, i), o = hoursOn(p, x); return `<dt class="${i ? "" : "td"}">${dlabel(x)}</dt><dd class="${i ? "" : "td"}">${esc(pretty(o.h))}${o.c === "?" ? ' <span class="ub">not confirmed</span>' : ""}</dd>`; }).join("")}</dl></details>`;
   return `<div class="more">
     ${p.d ? `<p>${esc(p.d)}</p>` : ""}
@@ -146,13 +153,13 @@ function detail(p) {
     ${p.o ? `<p><span class="k">Good to know:</span> ${esc(p.o)}</p>` : ""}
     ${p.v ? `<p class="warn">${esc(p.v)}</p>` : ""}
     ${hol ? `<div class="hol">${hol}</div>` : ""}${wk}
-    <p>${esc(p.a)}<br>${p.r} of 5 on Google from ${p.c.toLocaleString("en")} reviews${p.e ? `, ${esc(p.e)}` : ""}</p>
-    <div class="acts"><a href="${esc(d)}" target="_blank" rel="noopener">Directions</a><a href="${esc(g)}" target="_blank" rel="noopener">Google Maps</a></div>
+    <p>${esc(p.a)}${p.tel ? `<br>${esc(p.tel)}` : ""}<br>${p.r.toFixed(1)} of 5 on Google from ${p.c.toLocaleString("en")} reviews${p.e ? `, ${esc(p.e)}` : ""}</p>
+    <div class="acts"><a href="${esc(d)}" target="_blank" rel="noopener">Directions</a><a href="${esc(g)}" target="_blank" rel="noopener">Google Maps</a>${p.tel ? `<a href="tel:${esc(p.tel.replace(/ /g, ""))}">Call</a>` : ""}</div>
     ${p.u && p.u.length ? `<p class="src">Sources: ${p.u.map(u => { let h = u; try { h = new URL(u).hostname.replace(/^www\./, ""); } catch {} return /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(h)}</a>` : ""; }).join(", ")}</p>` : ""}
   </div>`;
 }
 const FIT = {3: "Top pick for you", 2: "Likely to suit you", 0: "Probably not for you"};
-const xline = p => p.z || base > "2026-12-26" ? "" : HD.slice(0, 3).filter(x => x >= base).map(x => { const o = hoursOn(p, x); return `${+x.slice(8)} Dec ${o.c === "?" ? "unconfirmed" : pretty(o.h).toLowerCase().replace(/(\d\d):00/g, "$1")}`.replace(/ /g, "\u00a0"); }).join(" · ");
+const xline = p => p.z || base > "2026-12-26" ? "" : HD.slice(0, 3).filter(x => x >= base).map(x => { const o = hoursOn(p, x); return `${+x.slice(8)} Dec ${o.c === "?" ? "unconfirmed" : say(p, x, o).toLowerCase().replace(/(\d\d):00/g, "$1")}`.replace(/ /g, "\u00a0"); }).join(" · ");
 function draw() {
   const n = now(); if (n.d !== base) { base = n.d; days(); }
   const t = when(), L1 = shown();
@@ -245,6 +252,6 @@ map.on("dragstart", () => setFollow(false));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (watch != null) start(); draw(); } });
 setInterval(() => { if (!document.hidden && S.mode === "now") draw(); }, 30000);
 
-$("foot").innerHTML = `<p>Hours, ratings and positions come from Google Maps, read on ${dlabel(DATA.checked)} 2026. Dated holiday hours cover the days up to ${dlabel(DATA.covered)}. After that you see the usual weekly hours. Distances are straight lines.</p><p>No longer there: ${DATA.gone.map(esc).join(", ")}.</p><p>What each place is comes from its own site, press or Google reviews. The "For you" notes are Claude's judgement. Where a museum's own site gave different holiday hours from Google, you see the museum's.</p><p>Your location stays on this phone.</p>`;
+$("foot").innerHTML = `<p>Holiday hours were checked on ${dlabel(DATA.checked)} 2026 against each place's own site, Google's dated entries, booking pages and this year's press. The box for each holiday says which one it rests on. "Not confirmed" means none of them covers that day, so call first.</p><p>Usual weekly hours, ratings and positions come from Google Maps. Dated hours run to ${dlabel(DATA.covered)}. Distances are straight lines.</p><p>No longer there: ${DATA.gone.map(esc).join(", ")}.</p><p>The "For you" notes are Claude's judgement.</p><p>Your location stays on this phone.</p>`;
 days(); size(S.h); ui(); start();
 })();
